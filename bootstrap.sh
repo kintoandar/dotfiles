@@ -16,6 +16,17 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
+# Links are written relative to the link's own directory, so they survive a
+# rename of $HOME (e.g. a new username). That needs the repo to live under $HOME.
+HOME_P="$(cd "$HOME" && pwd -P)"
+case "$REPO" in
+"$HOME_P"/*) REPO_REL="${REPO#"$HOME_P"/}" ;;
+*)
+  echo "${0##*/}: $REPO is not under \$HOME ($HOME_P); cannot write relative links" >&2
+  exit 1
+  ;;
+esac
+
 DRY_RUN=false
 case "${1:-}" in
 --dry-run | -n) DRY_RUN=true ;;
@@ -46,6 +57,10 @@ for entry in "${LINKS[@]}"; do
   src="$REPO/${entry%%:*}"
   dest="$HOME/${entry##*:}"
   short="~/${entry##*:}"
+  # One ../ per directory between $HOME and the link:
+  # .config/ghostty/config -> ../../code/dotfiles/ghostty.config
+  slashes="${entry##*:}"; slashes="${slashes//[!\/]/}"
+  target="${slashes//\//../}$REPO_REL/${entry%%:*}"
 
   if [ ! -e "$src" ]; then
     say "SKIP" "$short  (${entry%%:*} not in repo)"
@@ -55,7 +70,7 @@ for entry in "${LINKS[@]}"; do
 
   # -ef compares the inode after following links, so an already-correct link
   # counts as correct whether it was written relative (code/dotfiles/.bashrc,
-  # the older style in this repo) or absolute.
+  # the style this script writes) or absolute.
   if [ -L "$dest" ] && [ "$dest" -ef "$src" ]; then
     say "ok" "$short"
     ok=$((ok + 1))
@@ -75,14 +90,14 @@ for entry in "${LINKS[@]}"; do
   fi
 
   if $DRY_RUN; then
-    say "would" "$short -> $src"
+    say "would" "$short -> $target"
   else
     mkdir -p "$(dirname "$dest")"
     # Only reached when nothing at all is at $dest. That guard matters for the
     # two directory entries: `ln -s` onto an existing directory symlink would
     # silently create the new link *inside* it.
-    ln -s "$src" "$dest"
-    say "linked" "$short -> $src"
+    ln -s "$target" "$dest"
+    say "linked" "$short -> $target"
   fi
   linked=$((linked + 1))
 done
